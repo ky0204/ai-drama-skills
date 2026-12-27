@@ -5,7 +5,7 @@ description: |
   一段话描述角色，拆成分层字段、补全后确认，
   先出一张正面全身锚点，其余视图（大头照、90° 侧面、背面、细节、45° 大头照）都只参考这张锚点，
   按需分档出图。每张图带标识、可单独重出，重出后自动标出哪些图过期。
-  支持 Qwen Image（ComfyUI）、codex 内置出图、OpenAI Images API（GPT Image 2）和自定义命令，主图与派生图可以使用不同模型。
+  支持 Qwen Image（ComfyUI）、codex 内置出图、OpenAI Images API（GPT Image 2）、Seedream、Nano Banana 和自定义命令，主图与派生图可以使用不同模型。
   产出 asset.json + 一组 PNG + 双击就能开的报告。零依赖。
   只要提示词、不出图的话使用 novel-characters。
   Use when asked to 出角色图、做角色参考图、给我的角色出图、定妆照、真出三视图、character reference images。
@@ -80,6 +80,8 @@ node {baseDir}/scripts/character-refs.mjs config --show
      需要 `COMFY_URL`（可选 `COMFY_USER` / `COMFY_PASS`），放环境变量或一个 .env 文件
    - `codex` —— codex 内置出图（GPT）。不要 API key，但**吃 ChatGPT 订阅额度**（Plus 约 25 张会触顶，几小时后恢复），每张 80–160 秒
    - `openai` —— OpenAI Images API，默认 `gpt-image-2`。按量计费，要 `OPENAI_API_KEY`；也能指到兼容接口（`--openai-base-url`）
+   - `seedream` —— 火山 Seedream（默认 5.5），走网关。精确像素、强制 PNG，参考图 base64 内联。按张计费，要 API key
+   - `nanobanana` —— Gemini Nano Banana（默认 3，约 10 秒一张），走网关。只能给比例不能给像素；出的 JPEG 自动转 PNG（需要 sips 或 ffmpeg）。要 API key
    - `custom:<名字>` —— 用户自己的出图命令，见 `references/models.md`
 2. **派生图使用哪个模型**：默认与主图相同。可以分开（比如锚点 GPT、派生 Qwen）
 3. **出完锚点要不要停下来等人确认**：推荐 `yes`——锚点是全组的根，它不对后面全白出。
@@ -90,8 +92,11 @@ node {baseDir}/scripts/character-refs.mjs config --model qwen --confirm-anchor y
 # 分开设置：--anchor-model codex --derive-model qwen
 ```
 
+openai / seedream / nanobanana 的 key：环境变量 `CHARACTER_REFS_<模型>_API_KEY`，或写进 `~/.config/character-refs/<模型>.env`
+（`API_KEY=…`，`chmod 600`），**让用户自己写，不要让用户把 key 贴进对话**。读取顺序与更多设置见 `references/models.md`。
+
 配置写在 `{baseDir}/config.local.json`（不进版本控制，重新安装不会覆盖）。以后默认一直使用它，
-用户说「换成 xx」就重新跑 `config`。**不要把 .env 里的密码或 key 打印出来**，`config --show` 已经打码。
+用户说「换成 xx」就重新跑 `config`。**不要把 .env 里的密码或 key 打印出来**，`config --show` 对 key 只显示有没有与来源。
 
 ### Step 1 — 一次性输入
 
@@ -227,7 +232,7 @@ node {baseDir}/scripts/character-refs.mjs render <asset.json>... --out <输出�
 - 实测过的画风只有写实和动漫两种（都是 Qwen 跑四档）；自定义画风效果取决于写法，先出锚点看
 - 细节图只收长在角色身上的（发饰、领口、袖口、鞋）；道具归 novel-art
 - 已知短板：小疤痕容易画成新伤、双排扣这类大面积细节取景偏远、Qwen 的领口细节会把粗布画得像丝绒（换 codex 重出这一张）、Qwen 细节图里露出的皮肤会偏老（提示词已加年龄句，16 岁样例上有效，未大量验证）
-- `openai` 适配器只使用本地假服务器验过请求格式，**没有用真 key 跑过**；第一次使用时先出一张锚点看看
+- `openai` / `seedream` / `nanobanana` 适配器只使用本地假服务器验过请求格式，**没有使用真 key 跑过**；第一次使用时先出一张锚点看看
 - 同一套提示词在 Qwen 和 GPT 上都实测过；自定义模型的效果取决于那个模型
 
 ## 自测
@@ -236,7 +241,7 @@ node {baseDir}/scripts/character-refs.mjs render <asset.json>... --out <输出�
 node {baseDir}/scripts/selftest.mjs
 ```
 
-233 项断言，不调模型、不花额度：PNG 标识读写、检查门、输入校验、多语言确认表与报告、画风预设与换画风、提示词、过期传导、出图适配器的请求格式（Qwen 与 GPT Image 使用本地假服务器）、
+265 项断言，不调模型、不花额度：PNG 标识读写、检查门、输入校验、多语言确认表与报告、画风预设与换画风、提示词、过期传导、出图适配器的请求格式（Qwen、GPT Image、Seedream、Nano Banana 使用本地假服务器）、JPEG 转 PNG、凭据读取顺序与不泄露、
 以及使用自定义命令跑通的完整流程。改完脚本先跑这个。
 
 ## 自带样例

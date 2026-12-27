@@ -12,7 +12,8 @@ import {
 import { BUILTIN, fmt, uiFor, uiTemplate } from './i18n.mjs';
 import { DEFAULT_LOOK_ID, LOOKS, findLook, lookName, lookProblems, lookSnapshot } from './looks.mjs';
 import { flattenAlpha } from './png.mjs';
-import { CONFIG_PATH, configMissing, generate, loadConfig, maskConfig, modelKind, saveConfig } from './models.mjs';
+import { API_MODELS, CONFIG_PATH, DEFAULT_CONFIG, apiCreds, configMissing, credHome, generate, loadConfig, maskConfig, modelKind, saveConfig } from './models.mjs';
+import { homedir } from 'node:os';
 
 const readJson = (p) => JSON.parse(readFileSync(resolve(p), 'utf8'));
 
@@ -288,11 +289,16 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')lb.classList.remove(
 const USAGE = `character-refs.mjs —— 角色参考图
 
   config [--show]                          初次设置 / 查看配置（配置存在 skill 目录的 config.local.json）
-         [--model m]                       主图与派生图都用 m（qwen / codex / openai / custom:<名字>）
+         [--model m]                       主图与派生图都用 m（qwen / codex / openai / seedream / nanobanana / custom:<名字>）
          [--anchor-model m] [--derive-model m]   分开设置
          [--confirm-anchor yes|no]         出完锚点是否停下来等人确认
          [--qwen-env-file 路径] [--qwen-url 地址] [--codex-bin 路径]
          [--openai-env-file 路径] [--openai-base-url 地址] [--openai-model 名字]
+         [--seedream-env-file / --seedream-base-url / --seedream-model]   Seedream（地址与模型名必填）
+         [--nanobanana-env-file / --nanobanana-base-url / --nanobanana-model] [--nanobanana-size 1K|2K|4K]
+                                           Nano Banana（地址与模型名必填，尺寸默认 2K）；写 default 恢复默认
+         凭据读取顺序：环境变量 CHARACTER_REFS_<模型>_API_KEY / _BASE_URL（openai 也认 OPENAI_API_KEY）
+                       > env 文件（默认 ~/.config/character-refs/<模型>.env，写 API_KEY= / BASE_URL=）
          [--custom 名字=命令模板]
   intake-template                          打印一次性输入的模板（给模型填）
   intake-check <intake.json>               校验并打印确认表；有问题 exit 1
@@ -337,9 +343,13 @@ async function main(argv) {
     const qe = flag(rest, '--qwen-env-file'); if (qe) cfg.models.qwen.envFile = resolve(qe);
     const qu = flag(rest, '--qwen-url'); if (qu) cfg.models.qwen.url = qu;
     const cb = flag(rest, '--codex-bin'); if (cb) cfg.models.codex.bin = resolve(cb);
-    const oe = flag(rest, '--openai-env-file'); if (oe) cfg.models.openai.envFile = resolve(oe);
-    const ob = flag(rest, '--openai-base-url'); if (ob) cfg.models.openai.baseUrl = ob;
-    const om = flag(rest, '--openai-model'); if (om) cfg.models.openai.model = om;
+    for (const n of API_MODELS) {
+      const e = flag(rest, `--${n}-env-file`); if (e) cfg.models[n].envFile = e === 'default' ? null : resolve(e);
+      const b = flag(rest, `--${n}-base-url`); if (b) cfg.models[n].baseUrl = b === 'default' ? DEFAULT_CONFIG.models[n].baseUrl : b;
+      const mm = flag(rest, `--${n}-model`); if (mm) cfg.models[n].model = mm === 'default' ? DEFAULT_CONFIG.models[n].model : mm;
+    }
+    const ns = flag(rest, '--nanobanana-size');
+    if (ns) { if (!['1K', '2K', '4K'].includes(ns)) throw new Error('--nanobanana-size 只能是 1K / 2K / 4K'); cfg.models.nanobanana.imageSize = ns; }
     const cu = flag(rest, '--custom');
     if (cu) {
       const i = cu.indexOf('=');
@@ -348,6 +358,14 @@ async function main(argv) {
     }
     if (rest.some((a) => a.startsWith('--') && a !== '--show')) saveConfig(cfg);
     console.log(JSON.stringify(maskConfig(cfg), null, 2));
+    // 凭据只显示有没有与来源，不显示值
+    const used = new Set([cfg.anchorModel, cfg.deriveModel]);
+    console.log(`\n凭据（读取顺序：环境变量 > env 文件 > 配置；凭据目录 ${credHome().replace(homedir(), '~')}）：`);
+    for (const n of API_MODELS) {
+      const c = apiCreds(n, cfg.models[n]);
+      const key = c.API_KEY.value ? `key 有（${c.API_KEY.source}）` : `key 缺（CHARACTER_REFS_${n.toUpperCase()}_API_KEY 或 ${c.file.replace(homedir(), '~')}）`;
+      console.log(`  ${used.has(n) ? '●' : '○'} ${n.padEnd(11)}${String(cfg.models[n].model).padEnd(30)}${key}　地址：${c.BASE_URL.value}（${c.BASE_URL.source}）`);
+    }
     const miss = configMissing(cfg);
     console.log(miss.length ? `\n还缺：${miss.join('、')}` : `\n✓ 配置完整（${CONFIG_PATH}）`);
     return;

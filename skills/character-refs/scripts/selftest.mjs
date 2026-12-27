@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,6 +19,7 @@ import {
 import {
   QWEN_SIZES, codexStdin, configMissing, fillTemplate, loadConfig, maskConfig, modelKind, openaiGenerate, openaiRequest,
   parseEnv, quoteShellArg, qwenEndpoint, qwenGenerate, qwenWorkflow,
+  apiCreds, findConverter, imageFormat, nanobananaGenerate, nanobananaRequest, seedreamGenerate, seedreamRequest, toPng,
 } from './models.mjs';
 import { renderHtml, safeName } from './character-refs.mjs';
 import { BUILTIN, UI, fmt, uiFor, uiMissing, uiTemplate } from './i18n.mjs';
@@ -35,6 +36,9 @@ let passed = 0;
 const ok = (c, label) => { assert.ok(c, label); passed++; };
 const eq = (a, b, label) => { assert.equal(a, b, `${label} — 期望 ${b}，实际 ${a}`); passed++; };
 const TMP = mkdtempSync(join(tmpdir(), 'character-refs-selftest-'));
+// 隔离：不读本机真实凭据目录与环境变量里的 key（否则会拿真地址去请求）
+for (const k of Object.keys(process.env)) if (/^(CHARACTER_REFS_|OPENAI_|COMFY_)/.test(k)) delete process.env[k];
+process.env.CHARACTER_REFS_HOME = join(TMP, 'creds');
 
 /* ---------------- PNG ---------------- */
 {
@@ -404,6 +408,121 @@ const serve = (handler) => new Promise((ok_) => {
   ok(seen.body.includes('1152x1440'), 'GPT Image：尺寸按比例给');
 }
 
+/* ---------------- 凭据读取顺序：环境变量 > env 文件 > 配置 ---------------- */
+{
+  const home = process.env.CHARACTER_REFS_HOME;
+  mkdirSync(home, { recursive: true });
+  const E = (o = {}) => ({ CHARACTER_REFS_HOME: home, ...o });
+  const m = loadConfig(join(TMP, 'none.json')).models;
+  let c = apiCreds('seedream', m.seedream, E());
+  ok(!c.API_KEY.value && c.API_KEY.source === null && c.BASE_URL.source === '配置', '没有 key：缺，地址取配置默认');
+  writeFileSync(join(home, 'seedream.env'), 'API_KEY=file-key\nBASE_URL=https://file.example/v1\n');
+  c = apiCreds('seedream', m.seedream, E());
+  ok(c.API_KEY.value === 'file-key' && c.API_KEY.source.endsWith('seedream.env') && c.BASE_URL.value === 'https://file.example/v1', '默认文件 <凭据目录>/<模型>.env');
+  c = apiCreds('seedream', m.seedream, E({ CHARACTER_REFS_SEEDREAM_API_KEY: 'env-key' }));
+  ok(c.API_KEY.value === 'env-key' && c.API_KEY.source === '环境变量 CHARACTER_REFS_SEEDREAM_API_KEY', '环境变量优先于文件');
+  writeFileSync(join(home, 'openai.env'), 'OPENAI_API_KEY=legacy\n');
+  eq(apiCreds('openai', m.openai, E()).API_KEY.value, 'legacy', 'openai 的旧变量名 OPENAI_API_KEY 照样认');
+  eq(apiCreds('openai', m.openai, E({ OPENAI_API_KEY: 'o-env' })).API_KEY.source, '环境变量 OPENAI_API_KEY', 'openai 认旧环境变量');
+  eq(apiCreds('nanobanana', m.nanobanana, E({ OPENAI_API_KEY: 'o-env' })).API_KEY.value, '', '别家的 key 不会串用');
+  const cfg = loadConfig(join(TMP, 'none.json'));
+  Object.assign(cfg, { anchorModel: 'nanobanana', deriveModel: 'nanobanana', confirmAnchor: true });
+  ok(configMissing(cfg, E()).includes('nanobanana 的 API key'), '选了 API 模型却没 key：config 提示缺 key');
+  rmSync(join(home, 'seedream.env')); rmSync(join(home, 'openai.env'));
+}
+
+/* ---------------- Seedream / Nano Banana ---------------- */
+{
+  const m = loadConfig(join(TMP, 'none.json')).models;
+  ok(!m.seedream.baseUrl && !m.seedream.model && !m.nanobanana.baseUrl && !m.nanobanana.model, 'Seedream / Nano Banana 没有默认地址和模型名');
+  m.seedream.model = 'sd-model'; m.nanobanana.model = 'nb-model';
+  const f = join(TMP, 'ref.png');
+  const sg = seedreamRequest({ text: 'T', negative: 'N', ratio: '2:3', refs: [] }, m.seedream);
+  ok(sg.path === '/images/generations' && sg.json.size === '1056x1584' && sg.json.output_format === 'png' && sg.json.watermark === false && sg.json.response_format === 'b64_json' && !('image' in sg.json), 'Seedream：锚点给精确像素、要 PNG、无水印、不带 image');
+  const se = seedreamRequest({ text: 'T', negative: 'N', ratio: '4:5', refs: [f, f] }, m.seedream);
+  ok(se.json.image.length === 2 && se.json.image[0].startsWith('data:image/png;base64,') && se.json.size === '1152x1440', 'Seedream：参考图以 base64 data URI 内联');
+  const nb = nanobananaRequest({ text: 'T', negative: 'N', ratio: '4:5', refs: [f] }, m.nanobanana);
+  const parts = nb.json.contents[0].parts;
+  ok(nb.path === '/v1beta/models/nb-model:generateContent', 'Nano Banana：模型名在路径里');
+  ok(parts[0].inlineData?.mimeType === 'image/png' && parts[1].text.startsWith('Generate an image: T') && parts[1].text.endsWith('Avoid: N.'), 'Nano Banana：参考图在前、文字在后');
+  ok(nb.json.generationConfig.imageConfig.aspectRatio === '4:5' && nb.json.generationConfig.imageConfig.imageSize === '2K' && !('temperature' in nb.json.generationConfig), 'Nano Banana：给比例与档位，不传 temperature');
+  eq(imageFormat(solidPng(4, 4)), 'png', '认出 PNG');
+  eq(imageFormat(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'jpeg', '认出 JPEG');
+  ok(toPng(solidPng(4, 4), 'none').equals(solidPng(4, 4)), 'PNG 原样返回，不需要转换工具');
+  assert.throws(() => toPng(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'none'), /需要 ffmpeg/); passed++;
+}
+{
+  // 造一张真的 JPEG：有转换工具才测 JPEG 链路，否则明说跳过
+  const conv = findConverter();
+  let jpg = null;
+  if (conv !== 'none') {
+    const src = join(TMP, 'white.png'), dst = join(TMP, 'white.jpg');
+    writeFileSync(src, solidPng(64, 80));
+    if (conv === 'sips') spawnSync('sips', ['-s', 'format', 'jpeg', src, '--out', dst]);
+    else spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', src, dst]);
+    if (existsSync(dst)) jpg = readFileSync(dst);
+  }
+  const seen = {};
+  const png = solidPng(20, 25);
+  const srv = await serve((req, res, body) => {
+    seen[req.url.includes('generateContent') ? 'nb' : 'sd'] = { path: req.url, auth: req.headers.authorization, json: JSON.parse(body) };
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url.includes('generateContent')) {
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [
+        { text: 'draft', thought: true }, { inlineData: { mimeType: 'image/png', data: solidPng(2, 2).toString('base64') }, thought: true },
+        { inlineData: { mimeType: jpg ? 'image/jpeg' : 'image/png', data: (jpg ?? png).toString('base64') } },
+      ] }, finishReason: 'STOP' }] }));
+    } else res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64'), size: '1056x1584', output_format: 'png' }] }));
+  });
+  const cfg = loadConfig(join(TMP, 'none.json'));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  cfg.models.seedream.baseUrl = `${base}/v1`;
+  cfg.models.nanobanana.baseUrl = `${base}/v1`;   // 写成 …/v1 也认
+  cfg.models.seedream.model = 'sd-model'; cfg.models.nanobanana.model = 'nb-model';
+  process.env.CHARACTER_REFS_SEEDREAM_API_KEY = 'sd-test';
+  process.env.CHARACTER_REFS_NANOBANANA_API_KEY = 'nb-test';
+  const f = join(TMP, 'ref.png');
+  const a = await seedreamGenerate({ text: 'T', negative: 'N', ratio: '2:3', refs: [f] }, cfg);
+  const b = await nanobananaGenerate({ text: 'T', negative: 'N', ratio: '4:5', refs: [f, f] }, cfg);
+  delete process.env.CHARACTER_REFS_SEEDREAM_API_KEY; delete process.env.CHARACTER_REFS_NANOBANANA_API_KEY;
+  srv.close();
+  ok(a.equals(png) && seen.sd.path === '/v1/images/generations' && seen.sd.auth === 'Bearer sd-test' && seen.sd.json.image.length === 1, 'Seedream：走 generations、带 key、解出图');
+  ok(seen.nb.path === '/v1beta/models/nb-model:generateContent' && seen.nb.auth === 'Bearer nb-test' && seen.nb.json.contents[0].parts.length === 3, 'Nano Banana：路径去掉多余的 /v1、两张参考图 + 文字');
+  if (jpg) {
+    ok(imageFormat(b) === 'png', `Nano Banana：JPEG 用 ${conv} 转成 PNG`);
+    const g = gates(b, '4:5', 'full');
+    ok(g.find((x) => x.id === 'white')?.ok && g.every((x) => x.id !== 'format'), '转换后的 PNG 能解像素，白底门照常检查');
+    ok(!b.equals(solidPng(2, 2)), 'Nano Banana：跳过 thought 草稿图，取最后一张正式图');
+  } else {
+    console.log('  （跳过：本机没有 sips / ffmpeg，JPEG 转 PNG 链路未测）');
+    ok(b.equals(png), 'Nano Banana：跳过 thought 草稿图，取最后一张正式图');
+  }
+  // 错误：逐图的 error、HTTP 错误带 request_id
+  const srv2 = await serve((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url.includes('generateContent')) { res.statusCode = 403; res.end(JSON.stringify({ error: { message: 'model not enabled' }, request_id: 'rq-1' })); }
+    else res.end(JSON.stringify({ data: [{ error: { code: 'OutputImageSensitiveContentDetected', message: 'blocked' } }] }));
+  });
+  cfg.models.seedream.baseUrl = `http://127.0.0.1:${srv2.address().port}/v1`;
+  cfg.models.nanobanana.baseUrl = `http://127.0.0.1:${srv2.address().port}`;
+  process.env.CHARACTER_REFS_SEEDREAM_API_KEY = 'x'; process.env.CHARACTER_REFS_NANOBANANA_API_KEY = 'x';
+  await assert.rejects(seedreamGenerate({ text: 'T', negative: 'N', ratio: '1:1', refs: [] }, cfg), /没出图：blocked/); passed++;
+  await assert.rejects(nanobananaGenerate({ text: 'T', negative: 'N', ratio: '1:1', refs: [] }, cfg), /403：model not enabled（request_id rq-1）/); passed++;
+  delete process.env.CHARACTER_REFS_SEEDREAM_API_KEY; delete process.env.CHARACTER_REFS_NANOBANANA_API_KEY;
+  srv2.close();
+  await assert.rejects(seedreamGenerate({ text: 'T', negative: 'N', ratio: '1:1', refs: [] }, cfg), /CHARACTER_REFS_SEEDREAM_API_KEY/); passed++;
+  // 地址、模型名没配：报错指出怎么配，config 也列进「还缺」
+  const bare = loadConfig(join(TMP, 'none.json'));
+  process.env.CHARACTER_REFS_SEEDREAM_API_KEY = 'x';
+  await assert.rejects(seedreamGenerate({ text: 'T', negative: 'N', ratio: '1:1', refs: [] }, bare), /没有接口地址.*--seedream-base-url/); passed++;
+  bare.models.seedream.baseUrl = 'http://127.0.0.1:9';
+  await assert.rejects(seedreamGenerate({ text: 'T', negative: 'N', ratio: '1:1', refs: [] }, bare), /没有模型名.*--seedream-model/); passed++;
+  delete process.env.CHARACTER_REFS_SEEDREAM_API_KEY;
+  Object.assign(bare, { anchorModel: 'nanobanana', deriveModel: 'nanobanana', confirmAnchor: true });
+  const miss = configMissing(bare, { CHARACTER_REFS_HOME: join(TMP, 'creds'), CHARACTER_REFS_NANOBANANA_API_KEY: 'k' });
+  ok(miss.some((x) => x.startsWith('nanobanana 的接口地址')) && miss.some((x) => x.startsWith('nanobanana 的模型名')) && !miss.includes('nanobanana 的 API key'), `config 列出缺地址、缺模型名：${miss.join('；')}`);
+}
+
 /* ---------------- 完整流程（自定义命令模板造白底图） ---------------- */
 {
   const mk = join(TMP, 'mk.mjs');
@@ -413,6 +532,14 @@ const serve = (handler) => new Promise((ok_) => {
   const run = (...a) => spawnSync(process.execPath, [CLI, ...a], { encoding: 'utf8', env });
   const cfgRun = run('config', '--model', 'custom:white', '--confirm-anchor', 'yes', '--custom', `white=node ${mk} {width} {height} {out}`);
   ok(cfgRun.stdout.includes('配置完整'), 'config：一条命令设完模型与确认方式');
+  const show = spawnSync(process.execPath, [CLI, 'config', '--show'], { encoding: 'utf8', env: { ...env, CHARACTER_REFS_SEEDREAM_API_KEY: 'sd-secret-value-123' } });
+  ok(show.stdout.includes('key 有（环境变量 CHARACTER_REFS_SEEDREAM_API_KEY）') && !show.stdout.includes('sd-secret-value-123'), 'config --show：标出 key 来源，不显示值');
+  ok(show.stdout.includes('nanobanana') && show.stdout.includes('key 缺'), 'config --show：没配的模型标缺');
+  const setNb = run('config', '--nanobanana-model', 'nb-model-2', '--nanobanana-size', '1K', '--seedream-model', 'sd-model-2');
+  const c2 = JSON.parse(readFileSync(join(TMP, 'config.json'), 'utf8'));
+  ok(setNb.status === 0 && c2.models.nanobanana.model === 'nb-model-2' && c2.models.nanobanana.imageSize === '1K' && c2.models.seedream.model === 'sd-model-2', 'config：设 Seedream / Nano Banana 的模型与档位');
+  run('config', '--nanobanana-model', 'default');
+  eq(JSON.parse(readFileSync(join(TMP, 'config.json'), 'utf8')).models.nanobanana.model, null, 'config：写 default 恢复默认（模型名回到未设）');
   const cfg = JSON.parse(readFileSync(join(TMP, 'config.json'), 'utf8'));
   ok(cfg.anchorModel === 'custom:white' && cfg.deriveModel === 'custom:white', '主图与派生图默认同一个模型');
   const newRun = run('new', join(here, '..', 'examples', '阿禾-intake.json'), '--out', TMP);

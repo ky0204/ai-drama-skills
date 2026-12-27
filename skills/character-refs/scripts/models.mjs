@@ -1,6 +1,7 @@
-// 出图适配层：Qwen（远程 ComfyUI）、GPT（本机 codex 内置 $imagegen）、OpenAI Images API（GPT Image 2）、自定义命令模板。
+// 出图适配层：Qwen（远程 ComfyUI）、GPT（本机 codex 内置 $imagegen）、OpenAI Images API（GPT Image 2）、
+// Seedream（/v1/images/generations）、Nano Banana（Gemini generateContent）、自定义命令模板。
 // 每个适配器只做一件事：给定 {text, negative, ratio, refs[文件路径], seed}，返回 PNG 字节。
-// 凭据只从环境变量或配置里指定的 .env 文件读，从不打印。
+// 凭据读取顺序：环境变量 > env 文件（配置里指定的，或默认 ~/.config/character-refs/<模型>.env）> 默认值；从不打印值。
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -42,6 +43,17 @@ export const DEFAULT_CONFIG = {
       model: 'gpt-image-2',
       quality: 'high',        // 认脸敏感的编辑官方建议 high
     },
+    seedream: {              // 火山 Seedream，走网关 /v1/images/generations；参考图以 base64 内联，不用对象存储
+      envFile: null,          // 不给就读 ~/.config/character-refs/seedream.env（API_KEY / BASE_URL）
+      baseUrl: null,          // 必填：网关地址（没有默认值）
+      model: null,            // 必填：网关上的 Seedream 模型名
+    },
+    nanobanana: {             // Gemini Nano Banana，走 /v1beta/models/<模型>:generateContent；只能给比例与档位，不能给精确像素
+      envFile: null,          // 不给就读 ~/.config/character-refs/nanobanana.env（API_KEY / BASE_URL）
+      baseUrl: null,          // 必填：网关地址（没有默认值）
+      model: null,            // 必填：网关上的 Nano Banana 模型名
+      imageSize: '2K',        // 1K / 2K（3 还有 4K）
+    },
     custom: {},               // { 名字: { cmd: "mytool --prompt-file {prompt_file} --ref {refs} --out {out} --size {width}x{height}" } }
   },
 };
@@ -54,6 +66,8 @@ export function loadConfig(path = CONFIG_PATH) {
       qwen: { ...DEFAULT_CONFIG.models.qwen, ...(raw.models?.qwen ?? {}) },
       codex: { ...DEFAULT_CONFIG.models.codex, ...(raw.models?.codex ?? {}) },
       openai: { ...DEFAULT_CONFIG.models.openai, ...(raw.models?.openai ?? {}) },
+      seedream: { ...DEFAULT_CONFIG.models.seedream, ...(raw.models?.seedream ?? {}) },
+      nanobanana: { ...DEFAULT_CONFIG.models.nanobanana, ...(raw.models?.nanobanana ?? {}) },
       custom: { ...(raw.models?.custom ?? {}) },
     },
   };
@@ -61,18 +75,29 @@ export function loadConfig(path = CONFIG_PATH) {
 export const saveConfig = (cfg, path = CONFIG_PATH) => writeFileSync(path, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
 
 /** 初次运行要问用户的三件事，缺一件就不出图。 */
-export function configMissing(cfg) {
+export function configMissing(cfg, env = process.env) {
   const m = [];
   if (!cfg.anchorModel) m.push('主图（锚点）用哪个模型');
   if (!cfg.deriveModel) m.push('派生图用哪个模型（默认与主图相同）');
   if (cfg.confirmAnchor === null || cfg.confirmAnchor === undefined) m.push('出完锚点是否停下来等人确认');
+  for (const n of new Set([cfg.anchorModel, cfg.deriveModel])) {
+    if (!API_MODELS.includes(n)) continue;
+    const c = apiCreds(n, cfg.models[n], env);
+    if (!c.API_KEY.value) m.push(`${n} 的 API key`);
+    if (!c.BASE_URL.value) m.push(`${n} 的接口地址（--${n}-base-url，或 env 文件写 BASE_URL）`);
+    if (!cfg.models[n].model) m.push(`${n} 的模型名（--${n}-model）`);
+  }
   return m;
 }
 
+export const BUILTIN_MODELS = ['qwen', 'codex', 'openai', 'seedream', 'nanobanana'];
+/** 走 HTTP API、按 key 计费的模型；凭据统一按 API_KEY / BASE_URL 读。 */
+export const API_MODELS = ['openai', 'seedream', 'nanobanana'];
+
 export function modelKind(name) {
-  if (name === 'qwen' || name === 'codex' || name === 'openai') return name;
+  if (BUILTIN_MODELS.includes(name)) return name;
   if (/^custom:[\w-]+$/.test(String(name))) return 'custom';
-  throw new Error(`不认识的模型 ${name}（可用：qwen / codex / openai / custom:<名字>）`);
+  throw new Error(`不认识的模型 ${name}（可用：${BUILTIN_MODELS.join(' / ')} / custom:<名字>）`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -239,13 +264,51 @@ export function codexGenerate(job, cfg) {
 // 接口没有反向提示词，写成 Avoid: 附在正文后。gpt-image-2 对输入图恒为高保真，不传 input_fidelity；
 // 老的 gpt-image-1 / 1.5 才传 input_fidelity=high。尺寸与 Qwen 同一套：都是 16 的倍数、比例严格。
 
-export function openaiEndpoint(ocfg, env = process.env) {
-  const file = ocfg.envFile ? parseEnv(readFileSync(resolve(ocfg.envFile.replace(/^~/, homedir())), 'utf8')) : {};
-  const key = env.OPENAI_API_KEY || file.OPENAI_API_KEY || '';
-  if (!key) throw new Error('GPT Image 没有 API key：设 OPENAI_API_KEY 环境变量，或在配置里给 models.openai.envFile');
-  const base = (env.OPENAI_BASE_URL || file.OPENAI_BASE_URL || ocfg.baseUrl).replace(/\/+$/, '');
-  return { base, key };
+export const credHome = (env = process.env) => expandHome(env.CHARACTER_REFS_HOME || '~/.config/character-refs');
+export const expandHome = (p) => resolve(String(p).replace(/^~(?=$|\/)/, homedir()));
+const LEGACY = { openai: { API_KEY: 'OPENAI_API_KEY', BASE_URL: 'OPENAI_BASE_URL' } };   // 老配置里的变量名照样认
+
+/**
+ * 某个 API 模型的凭据，每项带来源：环境变量 CHARACTER_REFS_<模型>_API_KEY（openai 还认 OPENAI_API_KEY）
+ * > env 文件（models.<模型>.envFile，没配就是 <凭据目录>/<模型>.env；文件里写 API_KEY 或旧名）> 配置里的 baseUrl。
+ */
+export function apiCreds(name, mcfg, env = process.env) {
+  const file = mcfg.envFile ? expandHome(mcfg.envFile) : join(credHome(env), `${name}.env`);
+  const fileEnv = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
+  const short = file.replace(homedir(), '~');
+  const pick = (k) => {
+    const names = [`CHARACTER_REFS_${name.toUpperCase()}_${k}`, LEGACY[name]?.[k]].filter(Boolean);
+    for (const n of names) if (env[n]) return { value: env[n], source: `环境变量 ${n}` };
+    for (const n of [k, LEGACY[name]?.[k]].filter(Boolean)) if (fileEnv[n]) return { value: fileEnv[n], source: short };
+    return { value: '', source: null };
+  };
+  const key = pick('API_KEY'), base = pick('BASE_URL');
+  return { file, API_KEY: key, BASE_URL: base.value ? base : { value: mcfg.baseUrl, source: '配置' } };
 }
+
+function apiEndpoint(name, label, mcfg, env = process.env) {
+  const c = apiCreds(name, mcfg, env);
+  if (!c.API_KEY.value) throw new Error(`${label} 没有 API key：设环境变量 CHARACTER_REFS_${name.toUpperCase()}_API_KEY，或写进 ${c.file.replace(homedir(), '~')}（API_KEY=…，chmod 600）`);
+  if (!c.BASE_URL.value) throw new Error(`${label} 没有接口地址（没有默认值）：config --${name}-base-url <地址>，或设环境变量 CHARACTER_REFS_${name.toUpperCase()}_BASE_URL，或在 env 文件写 BASE_URL=…`);
+  if (!mcfg.model) throw new Error(`${label} 没有模型名：config --${name}-model <模型名>`);
+  return { base: String(c.BASE_URL.value).replace(/\/+$/, ''), key: c.API_KEY.value };
+}
+export const openaiEndpoint = (ocfg, env = process.env) => apiEndpoint('openai', 'GPT Image', ocfg, env);
+
+async function postJson(ep, path, body, label) {
+  const r = await fetch(ep.base + path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ep.key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10 * 60_000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${label} 接口返回 ${r.status}：${j?.error?.message ?? '未知错误'}${j?.request_id ? `（request_id ${j.request_id}）` : ''}`);
+  return j;
+}
+
+const dataUri = (f) => `data:${mimeOf(f)};base64,${readFileSync(f).toString('base64')}`;
+const mimeOf = (f) => (/\.jpe?g$/i.test(f) ? 'image/jpeg' : /\.webp$/i.test(f) ? 'image/webp' : 'image/png');
 
 export function openaiRequest(job, ocfg) {
   const [w, h] = QWEN_SIZES[job.ratio];
@@ -269,10 +332,107 @@ export async function openaiGenerate(job, cfg) {
     signal: AbortSignal.timeout(10 * 60_000),
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(`GPT Image 接口返回 ${r.status}：${body?.error?.message ?? '未知错误'}`);
+  if (!r.ok) throw new Error(`GPT Image 接口返回 ${r.status}：${body?.error?.message ?? '未知错误'}${body?.request_id ? `（request_id ${body.request_id}）` : ''}`);
   const b64 = body?.data?.[0]?.b64_json;
   if (!b64) throw new Error('GPT Image 接口没有返回图片（data[0].b64_json）');
-  return Buffer.from(b64, 'base64');
+  return toPng(Buffer.from(b64, 'base64'));   // output_format 被改成 webp 时也能落盘
+}
+
+/* ------------------------------------------------------------------ */
+/* Seedream · /v1/images/generations                                     */
+/* ------------------------------------------------------------------ */
+// 生图与改图同一个接口；参考图放 image 数组（base64 data URI，不用对象存储）。
+// 尺寸给精确像素（三档都在 5.x 的 92 万–462 万像素范围内）；强制 PNG、不加「AI 生成」水印。
+// 一次只出一张（n 不生效）；文档没有 seed 字段，不传。
+
+export function seedreamRequest(job, scfg) {
+  const [w, h] = QWEN_SIZES[job.ratio];
+  const body = {
+    model: scfg.model, prompt: `${job.text} Avoid: ${job.negative}.`, size: `${w}x${h}`,
+    response_format: 'b64_json', output_format: 'png', watermark: false,
+  };
+  if (job.refs.length) body.image = job.refs.map(dataUri);
+  return { path: '/images/generations', json: body };
+}
+
+export async function seedreamGenerate(job, cfg) {
+  const scfg = cfg.models.seedream;
+  const ep = apiEndpoint('seedream', 'Seedream', scfg);
+  const req = seedreamRequest(job, scfg);
+  const body = await postJson(ep, req.path, req.json, 'Seedream');
+  const item = body?.data?.[0];
+  if (item?.error) throw new Error(`Seedream 没出图：${item.error.message ?? item.error.code ?? '未知原因'}`);
+  if (!item?.b64_json) throw new Error('Seedream 接口没有返回图片（data[0].b64_json）');
+  return toPng(Buffer.from(item.b64_json, 'base64'));
+}
+
+/* ------------------------------------------------------------------ */
+/* Nano Banana · Gemini generateContent                                  */
+/* ------------------------------------------------------------------ */
+// 参考图作为 inlineData 放在文字前面；比例只能给 aspectRatio（2:3 / 4:5 / 1:1），像素由模型定，比例门照查。
+// Nano Banana 3 只出 JPEG：落盘前转成 PNG（macOS sips，其他系统 ffmpeg），后面的标识与检查门都只认 PNG。
+// 不传 temperature / topP（3 会 400）；不传 seed。
+
+export function nanobananaRequest(job, ncfg) {
+  const parts = job.refs.map((f) => ({ inlineData: { mimeType: mimeOf(f), data: readFileSync(f).toString('base64') } }));
+  parts.push({ text: `Generate an image: ${job.text} Avoid: ${job.negative}.` });
+  return {
+    path: `/v1beta/models/${encodeURIComponent(ncfg.model)}:generateContent`,
+    json: {
+      contents: [{ role: 'user', parts }],
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: job.ratio, ...(ncfg.imageSize ? { imageSize: ncfg.imageSize } : {}) } },
+    },
+  };
+}
+
+export async function nanobananaGenerate(job, cfg) {
+  const ncfg = cfg.models.nanobanana;
+  const ep = apiEndpoint('nanobanana', 'Nano Banana', ncfg);
+  ep.base = ep.base.replace(/\/v1(beta)?$/, '');   // 地址写成 …/v1 也认
+  const req = nanobananaRequest(job, ncfg);
+  const body = await postJson(ep, req.path, req.json, 'Nano Banana');
+  const cand = body?.candidates?.[0];
+  const img = (cand?.content?.parts ?? []).filter((p) => p.inlineData && !p.thought).pop()?.inlineData;
+  if (!img?.data) throw new Error(`Nano Banana 没有返回图片${cand?.finishReason ? `（finishReason ${cand.finishReason}）` : ''}`);
+  return toPng(Buffer.from(img.data, 'base64'));
+}
+
+/* ------------------------------------------------------------------ */
+/* JPEG / WebP → PNG                                                     */
+/* ------------------------------------------------------------------ */
+// 解码只是把模型给的像素原样存下，不再损失画质；PNG 体积约是 JPEG 的 3–5 倍。
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const imageFormat = (buf) =>
+  buf.subarray(0, 8).equals(PNG_SIG) ? 'png'
+    : buf[0] === 0xff && buf[1] === 0xd8 ? 'jpeg'
+      : buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP' ? 'webp' : 'unknown';
+
+export function findConverter(env = process.env, platform = process.platform) {
+  const has = (bin) => spawnSync(bin, platform === 'win32' ? ['-version'] : ['-h'], { stdio: 'ignore', env }).error == null;
+  if (env.CHARACTER_REFS_CONVERTER) return env.CHARACTER_REFS_CONVERTER;   // 自测与特殊环境用：sips / ffmpeg / none
+  if (platform === 'darwin' && has('sips')) return 'sips';
+  if (has('ffmpeg')) return 'ffmpeg';
+  return 'none';
+}
+
+export function toPng(buf, conv = findConverter()) {
+  const fmt = imageFormat(buf);
+  if (fmt === 'png') return buf;
+  if (fmt === 'unknown') throw new Error('模型返回的不是 PNG / JPEG / WebP 图片');
+  if (conv === 'none') throw new Error(`模型返回的是 ${fmt.toUpperCase()}，转 PNG 需要 ffmpeg（macOS 自带 sips 也行），请先安装 ffmpeg`);
+  const dir = mkdtempSync(join(tmpdir(), 'character-refs-conv-'));
+  try {
+    const src = join(dir, `in.${fmt === 'jpeg' ? 'jpg' : 'webp'}`), out = join(dir, 'out.png');
+    writeFileSync(src, buf);
+    const r = conv === 'sips'
+      ? spawnSync('sips', ['-s', 'format', 'png', src, '--out', out], { encoding: 'utf8' })
+      : spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', src, '-frames:v', '1', '-pix_fmt', 'rgb24', out], { encoding: 'utf8' });
+    if (!existsSync(out)) throw new Error(`${fmt.toUpperCase()} 转 PNG 失败（${conv}，退出码 ${r.status}）：${(r.stderr ?? '').trim().slice(0, 200)}`);
+    return readFileSync(out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -334,6 +494,8 @@ export async function generate(model, job, cfg) {
   if (kind === 'qwen') return qwenGenerate(job, cfg);
   if (kind === 'codex') return codexGenerate(job, cfg);
   if (kind === 'openai') return openaiGenerate(job, cfg);
+  if (kind === 'seedream') return seedreamGenerate(job, cfg);
+  if (kind === 'nanobanana') return nanobananaGenerate(job, cfg);
   return customGenerate(job, cfg, model.slice('custom:'.length));
 }
 
