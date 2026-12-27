@@ -1,0 +1,14 @@
+[
+  {
+    "segment": "E01-01",
+    "mode": "ref2va",
+    "seconds": 10,
+    "cuts": 3,
+    "prompt": "E01-01/prompt.md",
+    "attachments": [
+      { "picture": "Picture 1", "subject": "Subject 1", "label": "S01", "kind": "scene", "path": "E01-01/ref-1.png", "source": "S01-sheet.png", "present": false },
+      { "picture": "Picture 2", "subject": "Subject 2", "label": "阿栀", "kind": "char", "path": "E01-01/ref-2.png", "source": "阿栀-sheet.png", "present": false }
+    ],
+    "missing": ["E01-01/ref-1.png", "E01-01/ref-2.png"]
+  }
+]
