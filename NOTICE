@@ -17,3 +17,12 @@ limitations under the License.
 
 The bundled sample story `skills/storycast/examples/渡口.txt` is an original
 work written for this project and is covered by the same license.
+
+---
+
+ai-drama-skills (https://github.com/ky0204/ai-drama-skills) is a modified
+version of shuohao-skills. Changes by ky0204, 2026: added skills/video-gen/;
+extended skills/character-refs/ (Seedream and Nano Banana adapters, JPEG to
+PNG conversion, credential lookup); rewrote README.md and removed the
+original sponsor and promotion assets. All other files are the original
+author's work.

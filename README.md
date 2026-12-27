@@ -1,241 +1,138 @@
-<div align="center">
+# ai-drama-skills
 
-# shuohao-skills
+**从一个故事到一条成片的 AI 漫剧 / 短剧制作 skill 集合**
 
-**Agent-agnostic skills for AI short-drama production**
+给 Claude Code、Codex 等 Agent 使用的一组 skill，覆盖改编大纲、角色与场景设定、剧本、开场站位、分镜，一直到**真出角色参考图、真提交视频模型拿成片**。每个 skill 都是一个自包含的目录，脚本只使用 Node 标准库，没有 npm 依赖。
 
-English | [中文](README.zh.md) | [X @eternityspring](https://x.com/eternityspring)
+> 本仓库基于 [eternityspring/shuohao-skills](https://github.com/eternityspring/shuohao-skills)（Apache License 2.0）二次开发，见文末[致谢与许可证](#致谢与许可证)。
 
-**[Skills](#skills) · [Install](#install) · [Requirements](#requirements) · [Repository conventions](#repository-conventions)**
+## 能做什么
 
-</div>
-
-> 👋 **Open to work / collaboration** — I'm between jobs right now, and this repo is what I build in that spare time.
-> Happy to hear from anyone this resonates with. Besides **remote work**, I'm also open to a **half-collaboration**: a few thousand RMB a month for living costs plus a profit share. On-site trips are possible where the work genuinely needs them. What I'm really after is finding people on the same wavelength to build something in this AI wave.
-> Email: **[eternityspring@gmail.com](mailto:eternityspring@gmail.com)** · Résumé: **[resume.79px.com](https://resume.79px.com)** · WeChat **`hao_dev`** (please mention `github` when you add me)
->
-> These skills are free and open source, built and battle-tested on real AI short-drama production.
-> If they save you an afternoon, consider [**buying me a coffee on Ko-fi**](https://ko-fi.com/eternityspring) ☕ — it keeps the updates coming.
-
-## ❤️ Sponsor
-
-> [Want to appear here?](mailto:eternityspring@gmail.com)
-
-<details open>
-<summary>Click to collapse</summary>
-
-<table>
-<tr>
-<td width="180"><a href="https://go.apimart.ai/tw-shuohao-skills"><img src="assets/apimart-logo.png" alt="APIMart" width="150"></a></td>
-<td>Thanks to <a href="https://go.apimart.ai/tw-shuohao-skills">APIMart</a> for sponsoring this project! APIMart is a low-cost API platform for AI image & video generation — GPT-Image-2 from $0.006/image, 160+ images per dollar. One async API covers both image and video: submit a task, get an ID, fetch results via polling or callback. Batch tens of thousands of images without timeouts, switch models without changing code. Pay-as-you-go with no monthly fee — <a href="https://go.apimart.ai/tw-shuohao-skills">sign up here</a> to get started.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://metaso.cn/minimax-h3/?s=reelbench"><img src="assets/metaso-logo.png" alt="秘塔科技" width="150"></a></td>
-<td><strong>视频生成 API｜<a href="https://metaso.cn/minimax-h3/?s=reelbench">秘塔科技</a></strong><br>【MiniMax H3】视频生成1分钱一秒，我们准备了8000张GPU支撑服务：768P 低至0.01元/秒，1080P 低至0.016元/秒。支持直出30秒视频、API 兼容 OpenAI 协议、ComfyUI，比本地部署还便宜。<br>【HappyWan】限时折扣：5.8折！<br>🎁 通过 <a href="https://metaso.cn/minimax-h3/?s=reelbench">reelbench专属链接注册</a>，即可领取赠送额度及专属优惠。</td>
-</tr>
-<tr>
-<td width="180"><a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_shuohao-skills"><img src="assets/compshare-logo.png" alt="优云智算" width="150"></a></td>
-<td><a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_shuohao-skills">优云智算</a>提供高性价比 H3 视频生成服务，涵盖文生视频、首尾帧及全能参考。支持最长 30s 视频、4K 画质，768P 仅 0.08 元/秒。支持 API 调用、企业高并发、自助开票。通过<a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_shuohao-skills">专属链接</a>注册，即可领取免费赠送额度。</td>
-</tr>
-<tr>
-<td width="180"><a href="https://apihot.ai/r/Ab3k9"><img src="assets/apihot-logo.png" alt="APIHot" width="150"></a></td>
-<td><strong><a href="https://apihot.ai/r/Ab3k9">APIHot</a> | All-in-One Multimodal AI API Platform</strong><br>APIHot provides cost-effective AI text, image, and video generation services through a single API, giving you access to leading AI models. Competitive pricing on popular video generation models like Seedance and HappyWan makes APIHot ideal for AI short dramas, motion comics, and large-scale video production.<br>🎬 Seedance 2.5 — from $0.091295/second at 480p, with tiered pricing as low as $0.082175/second.<br>From character design and storyboard creation to video generation, APIHot helps creators reduce production costs and create more high-quality content with the same budget. <a href="https://apihot.ai/r/Ab3k9">Get started →</a></td>
-</tr>
-<tr>
-<td width="180"><a href="https://studio.reelbenchai.com"><img src="assets/reelbench-first-screen-en.png" alt="Reelbench Studio" width="150"></a></td>
-<td><a href="https://studio.reelbenchai.com">Reelbench Studio</a> is a paid AI video workspace built by the author of these skills, delivered as source code that runs offline. Local Codex handles understanding, breakdown and orchestration, a self-hosted ComfyUI generates the images and video, and your assets and projects stay on your own machine.</td>
-</tr>
-<tr>
-<td width="180"><img src="assets/reelref-miniapp-qr.png" alt="赛博班底 mini program code" width="150"></td>
-<td>赛博班底 is a WeChat mini program built by the author of these skills: reference images for AI short video, covering characters, costumes, expressions and more, filterable by category and tag. Every image comes with a Chinese prompt you can copy in one tap, and you can long-press the full-size image to save it. Scan the code on the left in WeChat to open it.</td>
-</tr>
-</table>
-
-</details>
-
-## Skills
-
-**Agent-agnostic skills for AI short-drama production** — from a novel to shoot-ready material: character bibles, adaptation outlines, scene & prop bibles, screenplays, opening staging, and storyboards. Each skill is self-contained and works with any Agent that can read `SKILL.md` and run the bundled scripts; Claude Code and Codex are two supported examples, not requirements.
-
-The repository now contains **seven skills: six production stages plus standalone character reference generation**. The outline settles the adaptation; characters, art, and screenplay iterate together; staging fixes each scene's opening positions before storyboarding.
+不一定要有小说。一句故事提示词、一段自己写的剧情都可以作为起点：
 
 ```mermaid
 flowchart TD
-    novel[Source novel] --> outline[novel-outline]
-    outline --> characters[novel-characters]
-    outline --> art[novel-art]
-    outline --> script[novel-script]
-    characters <--> art
-    art <--> script
-    script <--> characters
-    characters -. Character designs .-> refs[character-refs]
-    art --> staging[novel-staging]
+    story[小说 / 故事提示词] --> outline[novel-outline · 改编大纲]
+    outline --> characters[novel-characters · 角色设定]
+    outline --> art[novel-art · 场景与道具设定]
+    outline --> script[novel-script · 剧本]
+    characters -. 角色描述 .-> refs[character-refs · 角色参考图]
+    art --> staging[novel-staging · 开场站位]
     script --> staging
-    staging -->|Copy opening blocking| storyboard[novel-storyboard]
-    refs -. Reference images .-> storyboard
-    storyboard --> production[Video production packs]
+    staging --> storyboard[novel-storyboard · 分镜与视频提示词]
+    refs -. 参考图 .-> storyboard
+    storyboard -->|投产包| videogen[video-gen · 生成视频]
+    videogen --> film[成片]
 ```
 
-| Skill | What it does |
-| --- | --- |
-| [**novel-outline**](skills/novel-outline/README.en.md) | Adapts a novel into a five-piece short-drama outline: adaptation notes, cast, beats, per-episode synopses, asset list (including a narrative-prop table). All 14 quality gates are script-checked; includes a checkup mode for existing outlines |
-| [**novel-characters**](skills/novel-characters/README.en.md) | Turns the cast the outline settled on into a character bible: profiles, design prompts, voice prompts, model sheets. Seeds the roster from outline.json; report language is configurable |
-| [**character-refs**](skills/character-refs/README.en.md) | **Actually generates** reference images for characters from any story (not just novels — your own original story works too): describe a character in one message; it is split into fields, gaps filled and confirmed, then a front full-body anchor is generated and every other view (headshot, 90° profile, back, details) references only that anchor, in on-demand tiers. Every image is labeled and individually regenerable, with staleness tracked. Works with Qwen Image (ComfyUI), codex image generation, the GPT Image 2 API, or a custom command |
-| [**novel-art**](skills/novel-art/README.en.md) | Art bibles for AI production (scenes + narrative props): consistency anchors, lighting & state variants, scale references, no-people/no-hands white plates. Seeds from outline.json; all 10 quality gates script-checked |
-| [**novel-script**](skills/novel-script/README.en.md) | Screenwriting for AI short drama: scenes + beat flow (action beats alternating with dialogue lines), per-episode duration deterministically estimated from reading speed, a gated cold-open hook in the first 3 beats, a per-character line book with voice prompts that feeds straight into TTS. All 10 quality gates script-checked |
-| [**novel-staging**](skills/novel-staging/README.en.md) | Plans opening positions from the screenplay and scene images: each character’s seat or standing position, facing direction, opening presence, and extras. Produces staging.json, an editable top-view report, and opening blocking sentences for the storyboard. All 8 quality gates script-checked |
-| [**novel-storyboard**](skills/novel-storyboard/README.en.md) | Storyboarding for AI short drama: segments (one generation, ≤15s) → cuts (2–5s hard gate) → optional keyframes. MiniMax H3 prompts default to the full-reference format (scene / character / prop sheets attached, no storyboard frames needed), with subject numbering and cut times audited verbatim; the multi-picture alignment format is there once frames exist. One-command H3 / Seedance production packs. All 18 quality gates script-checked |
-
-**All six pipeline skills render their reports in English too** — reports default to a Chinese UI; pass `--lang en` to `render` for a fully English report (data content stays as authored). character-refs ships Chinese, English and Japanese UIs too, and translates on the spot for other languages.
-
-## Scene Staging: inputs, outputs, and handoff
-
-`novel-staging` runs after the screenplay and before the storyboard. It reads `script.json` for scenes and cast; `art.json` supplies locations, `outline.json` supplies character names, and scene images show the objects people can stand beside or sit on. The screenplay is required; the other inputs improve the result. Without scene images, positions inferred from the art specification are marked provisional. These files can come from any producer; no other skill installation is required.
-
-| Output | What it provides |
-| --- | --- |
-| `staging.json` | Opening presence, anchor object, side, position, posture, facing, and extras for every scene |
-| `staging.md` (optional) | Text export with inventories, position tables, and opening blocking sentences |
-| **`staging-report.html` (default)** | Interactive tool report with a draggable top view and live checks; export edits back to JSON |
-| `blocking` command output | One opening blocking sentence per scene, ready to copy into its first storyboard segment |
-
-An Agent reads the scene images and plans the staging; the bundled Node.js tools seed the data, check the eight gates, render reports, and generate the blocking sentences. The HTML tool report is the default user-facing result and opens locally in a browser. JSON is working data; Markdown is generated only on request. To try the completed sample from the repository root:
-
-```bash
-node skills/novel-staging/scripts/novel-staging.mjs validate skills/novel-staging/examples/渡口-staging.json --script skills/novel-staging/references/test-fixtures/upstream/渡口-script.json --art skills/novel-staging/references/test-fixtures/upstream/渡口-art.json
-node skills/novel-staging/scripts/novel-staging.mjs render skills/novel-staging/examples/渡口-staging.json --lang en > staging-report.html
-node skills/novel-staging/scripts/novel-staging.mjs blocking skills/novel-staging/examples/渡口-staging.json --lang en
-```
-
-**The storyboard does not automatically import `staging.json` yet.** Give the Agent the accepted opening blocking sentences and ask it to copy each one into the first segment of its scene. This stage outputs staging data and reports; it does not generate images or video. See the [skill guide](skills/novel-staging/README.en.md) for authoring a new staging plan.
-
-## One page for five stage reports
-
-The assembler currently supports **outline, characters, art, screenplay, and storyboard**. It does not include the staging report or character-refs gallery. These five supported reports can be merged into a single page with a left-hand nav — **you get a pane for every supported stage you actually have**:
-
-```bash
-node scripts/report.mjs --from <demo-dir> --out report.html
-```
-
-`--from` discovers the five json files using the [working-directory convention](#repository-conventions); you can also point at each one directly (`--outline` `--cast` `--art` `--script` `--storyboard`). Ran only the character pass? You get one pane, no error.
-
-It is an **assembler, not a separate skill**: it imports no skill code, it shells out to each skill's own `render --html` and stitches the results. So the five skills stay untouched, still run standalone, and are still copyable on their own — and when a skill changes its rendering, this picks it up for free.
-
-Merging solves three problems, **all of them inside the assembler, none inside the skills**:
-
-- **Style bleed.** The five reports share 57 class names, 13 of which mean different things in different reports (`.copy`, `.kpis`, `.badge`, `.chip`…), so every selector gets a scope prefix
-- **Script bleed.** Each report's script does document-wide lookups like `document.querySelector('.expo')`. Merged, that only ever finds the first one — all five export buttons would break. Each script gets wrapped in a scoping proxy
-- **Asset paths.** Each report's images are relative to its own json directory (`images/…`, `E01-01/f1.png`) and get rebased against the output file
-
-One pane shows at a time by default (the five together run to roughly 600k characters). "Show all" in the bottom-left expands every pane so Cmd+F reaches the whole document. Number keys `1`–`5` switch panes, and `#pane-script` deep-links straight to one.
-
-```bash
-node scripts/report-selftest.mjs   # 92 assertions, no browser needed
-```
-
-Reports from the six production stages:
-
-**novel-outline · short-drama adaptation outline**
-
-![Adaptation outline report](skills/novel-outline/assets/report.webp)
-
-**novel-characters · character bible**
-
-![Character bible report](skills/novel-characters/assets/report.webp)
-
-**novel-art · art bible (scenes + props, sheets actually generated by the skill)**
-
-![Art bible report](skills/novel-art/assets/report.webp)
-
-**novel-script · screenplay (duration gauge + episode scripts + line book)**
-
-![Screenplay report](skills/novel-script/assets/report.webp)
-
-**novel-staging · opening staging (a top view you drag people on, then export)**
-
-![Staging report with English UI](skills/novel-staging/assets/report-en.jpg)
-
-**novel-storyboard · storyboard (cut rhythm strip + master/sub keyframes actually generated by the skill + H3 prompts)**
-
-![Storyboard report](skills/novel-storyboard/assets/report.webp)
-
-No novel needed for this one — real reference images for any character:
-
-**character-refs · character references (anchor by GPT, the rest by Qwen, all actually generated by the skill)**
-
-![Character references report](skills/character-refs/assets/report.webp)
-
-## Install
-
-```bash
-git clone https://github.com/eternityspring/shuohao-skills.git
-cd shuohao-skills
-./scripts/install.sh
-```
-
-The installer currently detects Claude Code and Codex and **symlinks** every skill into place — so `git pull` takes effect immediately, with no reinstall. The skills themselves are not tied to either runtime. For any other Agent, copy or symlink the skill directory into its skills directory, or load its `SKILL.md` directly.
-
-```bash
-./scripts/install.sh novel-characters   # just one skill
-./scripts/install.sh --codex            # only into codex
-./scripts/install.sh --uninstall        # remove the symlinks
-```
-
-Prefer to do it by hand:
-
-```bash
-AGENT_SKILLS_DIR=/path/to/your-agent/skills
-ln -s "$PWD/skills/novel-characters" "$AGENT_SKILLS_DIR/novel-characters"
-ln -s "$PWD/skills/novel-characters" ~/.claude/skills/novel-characters
-ln -s "$PWD/skills/novel-characters" ~/.codex/skills/novel-characters
-```
-
-## Requirements
-
-| | Required? | Notes |
+| Skill | 做什么 | 要 API key 吗 |
 | --- | --- | --- |
-| **Node** | Yes | ≥ 18. The skill scripts use only the standard library — **no npm dependencies, nothing to install** |
-| **Model quota** | Yes | Uses your current session's quota. **No API key needed** |
-| **Agent runtime** | Yes | Any Agent that can read `SKILL.md` and run the bundled Node.js scripts. Claude Code and Codex are supported examples |
-| **Image model** | Only for character-refs | One of: your own ComfyUI (Qwen Image), local codex image generation (uses your ChatGPT plan quota), an OpenAI API key (GPT Image 2), or a custom command. Chosen on first use |
+| [novel-outline](skills/novel-outline) | 改编大纲：人物表、爽点表、分集梗概、资产清单 | 不要 |
+| [novel-characters](skills/novel-characters) | 角色设定：人物画像、形象提示词、音色提示词 | 不要 |
+| [novel-art](skills/novel-art) | 场景与道具设定：一致性锚点、光照变体、白底提示词 | 不要 |
+| [novel-script](skills/novel-script) | 剧本：场次 + 节拍流，台词结构化，逐集时长检查 | 不要 |
+| [novel-staging](skills/novel-staging) | 开场站位：谁站在哪、朝哪，可以拖动调整的俯视图 | 不要 |
+| [novel-storyboard](skills/novel-storyboard) | 分镜：段 → 切 → 分镜图提示词，导出 MiniMax H3 / Seedance 投产包 | 不要 |
+| [character-refs](skills/character-refs) | **真出**角色参考图：一张正面锚点 + 大头照、侧面、背面、细节图 | 要（出图模型） |
+| [video-gen](skills/video-gen) | **真生成**视频：把投产包提交给视频模型，取回、检查、拼接 | 要（视频模型） |
 
-> **Note on output language.** These skills are Chinese-first. `novel-characters` produces Chinese character profiles even for an English source novel, and its validator actively rejects English in those fields. See that skill's README for what it would take to change.
+前六个只产出提示词和结构化数据，使用 Agent 当前会话的额度。最后两个会调用你配置的图片、视频模型，**按量计费**。
 
-## Repository conventions
+## 本仓库新增和改动的部分
 
-One directory per skill, **self-contained and copyable on its own**:
+- **video-gen（新增）**：支持 MiniMax H3、Seedance、可灵、万相四个模型家族。每家有两套适配器：「网关统一接口」和「各家官方接口」，可以按家族分别选择。
+  - 先 `plan` 预览秒数、参考图和预估费用，确认后才提交。
+  - 每次重出都是新版本，不覆盖旧成片；提示词或参考图改过，旧成片自动标为「过期」。
+  - 参考图可以自动上传到火山引擎 TOS 私有桶，生成预签名链接给模型。
+  - `init` 向导配置凭据；`probe` 做连通测试，不建任务、不扣费。
+- **character-refs（扩展）**：
+  - 新增 Seedream、Nano Banana 两个出图适配器，与原有的 Qwen Image、codex、GPT Image、自定义命令并列。
+  - 模型返回 JPEG 时自动转成 PNG（macOS 使用 `sips`，其他系统使用 `ffmpeg`），检查门照常工作。
+  - API 凭据统一按「环境变量 → env 文件 → 配置」的顺序读取。
 
+## 安装
+
+```bash
+git clone https://github.com/ky0204/ai-drama-skills.git
+cd ai-drama-skills
+./scripts/install.sh            # 自动检测 Claude Code / Codex，以软链接方式安装全部 skill
 ```
-skills/<skill-name>/
-├── SKILL.md          the workflow the agent reads (required)
-├── README.md         the docs a human reads
-├── scripts/
-│   ├── <name>.mjs    deterministic helpers, zero dependencies
-│   └── selftest.mjs  self-test, never calls a model (required)
-├── references/       detailed instructions, loaded on demand
-├── examples/         bundled samples that double as test fixtures
-└── assets/           screenshots
+
+```bash
+./scripts/install.sh video-gen  # 只安装某一个
+./scripts/install.sh --uninstall
 ```
 
-Two hard requirements:
+使用软链接安装，所以 `git pull` 之后立刻生效。其他 Agent 可以直接把 `skills/<名字>` 目录复制或链接到自己的 skill 目录。
 
-- Every skill must have a `SKILL.md`
-- Every skill must have a `scripts/selftest.mjs` that **calls no model and costs no quota**, covering all deterministic logic
+## 配置模型（只有出图和出视频需要）
 
-Run every self-test before adding a skill:
+**密钥不进仓库，也不要贴进对话。** 它们写在仓库之外的 env 文件里（权限 600），或者放在环境变量里；`config --show` 只显示「有 / 缺」和来源，不显示值。
+
+### 出图：character-refs
+
+```bash
+node skills/character-refs/scripts/character-refs.mjs config --show   # 看还缺什么
+```
+
+可选模型：`qwen`（自己的 ComfyUI）、`codex`（本机 codex 内置出图）、`openai`（GPT Image）、`seedream`、`nanobanana`、`custom:<名字>`。Seedream 和 Nano Banana 的**接口地址和模型名没有默认值**，需要自己填：
+
+```bash
+node skills/character-refs/scripts/character-refs.mjs config --anchor-model seedream \
+  --seedream-base-url https://your-gateway.example/v1 --seedream-model <模型名>
+```
+
+key 写进 `~/.config/character-refs/<模型>.env`（`API_KEY=…`），或者设置环境变量 `CHARACTER_REFS_<模型>_API_KEY`。详见 [models.md](skills/character-refs/references/models.md)。
+
+### 出视频：video-gen
+
+```bash
+node skills/video-gen/scripts/video-gen.mjs init          # 交互式向导：家族、地址、key、参考图托管方式
+node skills/video-gen/scripts/video-gen.mjs config --show
+node skills/video-gen/scripts/video-gen.mjs probe --all   # 连通测试，不扣费
+```
+
+- **网关接口**：地址必填，没有默认值。四家可以共用一个 key：`VIDEO_GEN_GATEWAY_BASE_URL` + `VIDEO_GEN_GATEWAY_API_KEY`。
+- **官方接口**：默认指向各家官方地址，只要填 key。
+- **参考图**：模型只认公网链接。推荐使用火山 TOS 私有桶，执行 `config --refs-mode tos --tos-bucket <桶> --tos-region <地域>`，AK / SK 写进 `tos.env`。
+
+所有字段见 [env.example](skills/video-gen/env.example)。
+
+## 一条最短的路径
+
+想先做一个 20 秒左右的短片试试：
+
+1. 对 Agent 说清楚故事、时长、画幅和台词语言，让它按 novel-script 的格式写一场戏，再用 novel-storyboard 切分镜。
+2. 使用 character-refs 给每个角色出参考图，确认锚点后补齐大头照、侧面、背面。
+3. 运行 `novel-storyboard export`，导出投产包（提示词 + 按顺序排好的参考图）。
+   - **想用 Seedance 就加 `--protocol seedance`**，默认导出的是 MiniMax H3 格式的提示词。
+4. 依次运行 `video-gen plan <投产包>` → `submit --yes` → `poll --wait` → `check` → `concat`。
+
+> 使用你自己原创或有授权的角色。知名 IP 角色很容易触发视频模型的版权审核，导致提交失败。
+
+## 前置条件
+
+| | 说明 |
+| --- | --- |
+| Node | ≥ 18；只使用标准库，不需要 `npm install` |
+| Agent | 能读 `SKILL.md`、能执行 Node 脚本的 Agent，例如 Claude Code、Codex |
+| ffmpeg | video-gen 的 `check` / `concat` 需要；非 macOS 上 character-refs 转换 JPEG 也需要 |
+| 模型账号 | 只有 character-refs 和 video-gen 需要，见上文 |
+
+只在 macOS + Node 24 上验证过。
+
+## 自测
+
+每个 skill 都带 `selftest.mjs`，不调用真实模型、不花额度：
 
 ```bash
 for f in skills/*/scripts/selftest.mjs; do node "$f"; done
 ```
 
-There is no CI — the self-tests run in about a second, so running them locally beats waiting on a pipeline. **Only tested on macOS with Node 24**; there is no platform-specific code, so Linux and older Node releases should be fine, but that is unverified.
+改完脚本先跑一遍。
 
+## 致谢与许可证
 
-## Star history
-
-[![Star History Chart](https://api.star-history.com/svg?repos=eternityspring/shuohao-skills&type=Date)](https://star-history.com/#eternityspring/shuohao-skills&Date)
-
-
-## License
-
-[Apache 2.0](LICENSE)
+- 本仓库基于 **烁皓（[@eternityspring](https://github.com/eternityspring)）** 的 [shuohao-skills](https://github.com/eternityspring/shuohao-skills) 二次开发。novel-outline、novel-characters、novel-art、novel-script、novel-staging、novel-storyboard、character-refs 的原始设计与实现都来自原项目。
+- 本仓库的改动：新增 `skills/video-gen/`；扩展 `skills/character-refs/`（Seedream、Nano Banana、JPEG 转换、凭据读取）；重写 README，移除原项目的赞助与推广内容。
+- 按 [Apache License 2.0](LICENSE) 发布，原作者署名见 [NOTICE](NOTICE)。
